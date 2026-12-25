@@ -40,14 +40,13 @@ class TransactionService
                 'transaction_date' => $transactionDate ? Carbon::parse($transactionDate) : now(),
             ]);
 
-            if ($type === Transaction::TYPE_INCOME) {
-                $wallet->addBalance($amount);
-            } elseif ($type === Transaction::TYPE_EXPENSE) {
-                $wallet->deductBalance($amount);
+            $wallet->applyDelta($this->effect($type, $amount));
+            if ($type === Transaction::TYPE_EXPENSE) {
                 app(BudgetNotificationService::class)->checkForUser($user);
             }
 
-            cache()->forget("dashboard:{$user->id}:" . now()->format('Y-m'));
+            DashboardService::forgetCache($user->id);
+
             return $transaction->load('category');
         });
     }
@@ -69,14 +68,7 @@ class TransactionService
             $newType = $type ?? $oldType;
             $newAmount = $amount ?? $oldAmount;
 
-            // If amount or type changed, revert old transaction effect first
-            if ($newAmount !== $oldAmount || $newType !== $oldType) {
-                if ($oldType === Transaction::TYPE_INCOME) {
-                    $wallet->deductBalance($oldAmount);
-                } else {
-                    $wallet->addBalance($oldAmount);
-                }
-            }
+            $wallet->applyDelta($this->effect($newType, $newAmount) - $this->effect($oldType, $oldAmount));
 
             $transaction->category_id = $category?->id ?? $transaction->category_id;
             $transaction->type = $newType;
@@ -92,21 +84,32 @@ class TransactionService
 
             $transaction->save();
 
-            // Apply new transaction effect if changed
-            if ($newAmount !== $oldAmount || $newType !== $oldType) {
-                if ($newType === Transaction::TYPE_INCOME) {
-                    $wallet->addBalance($newAmount);
-                } else {
-                    $wallet->deductBalance($newAmount);
-                }
-            }
-
             if ($newType === Transaction::TYPE_EXPENSE || $category !== null) {
                 app(BudgetNotificationService::class)->checkForUser($wallet->user);
             }
 
-            cache()->forget("dashboard:{$transaction->wallet->user_id}:" . now()->format('Y-m'));
+            DashboardService::forgetCache($wallet->user_id);
+
             return $transaction->load('category');
         });
+    }
+
+    /** Delete a transaction, undo its effect, and return the new balance. */
+    public function delete(Transaction $transaction): int
+    {
+        return DB::transaction(function () use ($transaction) {
+            $wallet = $transaction->wallet;
+            $wallet->applyDelta(-$this->effect($transaction->type, (int) $transaction->amount));
+            $transaction->delete();
+
+            DashboardService::forgetCache($wallet->user_id);
+
+            return (int) $wallet->balance_cents;
+        });
+    }
+
+    private function effect(string $type, int $amount): int
+    {
+        return $type === Transaction::TYPE_INCOME ? $amount : -$amount;
     }
 }

@@ -27,6 +27,14 @@ class ActivityLog extends Model
         'new_values' => 'json',
     ];
 
+    protected static function booted(): void
+    {
+        // user_agent is VARCHAR(255); longer values make MySQL reject the insert.
+        static::creating(function (self $log) {
+            $log->user_agent = $log->user_agent === null ? null : mb_substr($log->user_agent, 0, 255);
+        });
+    }
+
     public function loggable(): MorphTo
     {
         return $this->morphTo();

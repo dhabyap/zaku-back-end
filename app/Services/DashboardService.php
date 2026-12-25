@@ -10,6 +10,14 @@ use Illuminate\Support\Facades\Schema;
 
 class DashboardService
 {
+    /** Call after anything that changes a user's transactions or budget. */
+    public static function forgetCache(int $userId): void
+    {
+        $month = now()->format('Y-m');
+        cache()->forget("dashboard:{$userId}:{$month}");
+        cache()->forget("insights:{$userId}:{$month}");
+    }
+
     public function getDashboard(User $user): array
     {
         $cacheKey = "dashboard:{$user->id}:" . now()->format('Y-m');
@@ -46,7 +54,7 @@ class DashboardService
         });
     }
 
-    public function getMonthlyRecap(User $user, int $month = null, int $year = null): array
+    public function getMonthlyRecap(User $user, ?int $month = null, ?int $year = null): array
     {
         $date = Carbon::createFromDate($year, $month, 1);
         $start = $date->copy()->startOfMonth();
@@ -54,6 +62,7 @@ class DashboardService
         $daysInMonth = $date->daysInMonth;
 
         $transactions = $this->completedTransactions($user)
+            ->with('category')
             ->whereBetween('transaction_date', [$start, $end])
             ->get();
 
@@ -62,8 +71,8 @@ class DashboardService
         $netCashflow = $totalIncome - $totalExpense;
 
         // Previous month data for comparison
-        $prevStart = (clone $start)->subMonth();
-        $prevEnd = (clone $end)->subMonth();
+        $prevStart = (clone $start)->subMonthNoOverflow();
+        $prevEnd = (clone $start)->subMonthNoOverflow()->endOfMonth();
         $prevMonthLabel = $prevStart->format('M Y');
         $prevTransactions = $this->completedTransactions($user)
             ->whereBetween('transaction_date', [$prevStart, $prevEnd])
@@ -82,7 +91,7 @@ class DashboardService
         $weekExpenses = [];
         for ($w = 1; $w <= $numWeeks; $w++) {
             $weekStart = $start->copy()->addDays(($w - 1) * 7);
-            $weekEnd = $weekStart->copy()->addDays(6);
+            $weekEnd = $weekStart->copy()->addDays(6)->endOfDay();
             if ($weekEnd->greaterThan($end)) {
                 $weekEnd = $end->copy();
             }
@@ -172,8 +181,8 @@ class DashboardService
     private function generateRecapInsights(User $user, Carbon $start, Carbon $end, int $totalIncome, int $totalExpense, array $expenseByCategory, array $weekExpenses): array
     {
         $insights = [];
-        $prevStart = (clone $start)->subMonth();
-        $prevEnd = (clone $end)->subMonth();
+        $prevStart = (clone $start)->subMonthNoOverflow();
+        $prevEnd = (clone $start)->subMonthNoOverflow()->endOfMonth();
         $savingsRate = $totalIncome > 0 ? (int) round((($totalIncome - $totalExpense) / $totalIncome) * 100) : 0;
         $netCashflow = $totalIncome - $totalExpense;
 
@@ -190,7 +199,7 @@ class DashboardService
             $insights[] = [
                 'icon' => '🎉',
                 'title' => "Saving rate {$savingsRate}% — excellent!",
-                'description' => "Kamu simpan Rp " . number_format($netCashflow, 0, ',', '.') . " bulan ini. Rata-rata nasional cuma 18–22%.",
+                'description' => "Kamu simpan Rp " . number_format($netCashflow, 0, ',', '.') . " bulan ini.",
                 'type' => 'good',
             ];
         } elseif ($savingsRate >= 10) {
@@ -495,8 +504,8 @@ class DashboardService
         $end = now()->endOfMonth();
 
         // --- Total expense this month vs last month ---
-        $lastMonthStart = now()->subMonth()->startOfMonth();
-        $lastMonthEnd = now()->subMonth()->endOfMonth();
+        $lastMonthStart = now()->subMonthNoOverflow()->startOfMonth();
+        $lastMonthEnd = now()->subMonthNoOverflow()->endOfMonth();
 
         $thisMonthExpense = (int) $this->completedTransactions($user)
             ->where('type', Transaction::TYPE_EXPENSE)
@@ -522,7 +531,7 @@ class DashboardService
             if ($usedPct >= 70) {
                 $remaining = $monthlyBudget - $thisMonthExpense;
                 return [
-                    'text' => "Budget tersisa {$usedPct}% — waspada!",
+                    'text' => "Budget terpakai {$usedPct}% — waspada!",
                     'subtext' => 'Sisa Rp '.number_format($remaining, 0, ',', '.').' untuk '. now()->daysInMonth - now()->day .' hari ke depan',
                     'icon' => '⚠️',
                 ];

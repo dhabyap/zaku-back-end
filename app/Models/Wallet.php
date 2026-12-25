@@ -44,17 +44,30 @@ class Wallet extends Model
         return $this->save();
     }
 
+    /** The balance may go negative: Zaku records spending, it does not hold money. */
     public function deductBalance(int $amountCents): bool
     {
         $this->assertPositiveAmount($amountCents);
 
-        if ($this->balance_cents < $amountCents) {
-            throw new InvalidArgumentException('Insufficient wallet balance.');
-        }
-
         $this->balance_cents -= $amountCents;
 
         return $this->save();
+    }
+
+    /**
+     * Apply a net change under a row lock, so simultaneous requests cannot
+     * overwrite each other's balance. Must run inside a DB transaction.
+     */
+    public function applyDelta(int $delta): void
+    {
+        $this->balance_cents = (int) static::query()->whereKey($this->getKey())->lockForUpdate()->value('balance_cents');
+        $this->syncOriginalAttribute('balance_cents');
+
+        if ($delta > 0) {
+            $this->addBalance($delta);
+        } elseif ($delta < 0) {
+            $this->deductBalance(-$delta);
+        }
     }
 
     public function getAvailableBalance(): string

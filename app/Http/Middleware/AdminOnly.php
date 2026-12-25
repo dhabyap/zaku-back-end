@@ -15,7 +15,9 @@ class AdminOnly
         if (! $user || $user->role !== 'admin') {
             return response()->json([
                 'success' => false,
-                'message' => 'Akses ditolak. Hanya admin yang bisa mengelola kategori.',
+                'status' => 'error',
+                'data' => null,
+                'message' => 'Akses ditolak. Fitur ini hanya untuk admin.',
             ], 403);
         }
 

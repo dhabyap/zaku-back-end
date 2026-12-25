@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\UpdateBudgetRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Models\Transaction;
+use App\Services\DashboardService;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -35,7 +36,8 @@ class UserController extends Controller
         return $this->successResponse([
             'name' => $user->full_name,
             'email' => $user->email,
-            'avatar_initial' => strtoupper(substr((string) $user->full_name, 0, 1)),
+            'avatar_initial' => mb_strtoupper(mb_substr((string) $user->full_name, 0, 1)),
+            'role' => $user->role ?? 'user',
             'member_status' => 'MEMBER AKTIF',
             'stats' => [
                 'total_transactions' => (int) $stats->total,
@@ -63,7 +65,7 @@ class UserController extends Controller
         return $this->successResponse([
             'name' => $user->full_name,
             'email' => $user->email,
-            'avatar_initial' => strtoupper(substr((string) $user->full_name, 0, 1)),
+            'avatar_initial' => mb_strtoupper(mb_substr((string) $user->full_name, 0, 1)),
         ], 'Profil berhasil diperbarui');
     }
 
@@ -73,6 +75,7 @@ class UserController extends Controller
         $user->forceFill([
             'monthly_budget' => $request->integer('monthly_budget'),
         ])->save();
+        DashboardService::forgetCache($user->id);
 
         return $this->successResponse([
             'monthly_budget' => (int) $user->monthly_budget,

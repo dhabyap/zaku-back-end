@@ -59,6 +59,9 @@ return [
 
     'asset_url' => env('ASSET_URL'),
 
+    // Where links in emails point to.
+    'frontend_url' => env('FRONTEND_URL', 'https://zaku.abysoft.my.id'),
+
     'feature_email_verification' => env('FEATURE_EMAIL_VERIFICATION', false),
 
     /*

@@ -75,8 +75,6 @@ class AuthController extends Controller
             return $user->load('wallet');
         });
 
-        $token = JWTAuth::fromUser($user);
-
         // Log user registration
         ActivityLog::create([
             'user_id' => $user->id,
@@ -89,6 +87,19 @@ class AuthController extends Controller
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
+
+        if (! $user->isVerified()) {
+            $this->sendVerificationEmail($user, $this->createVerificationCode($user)->code);
+
+            return $this->successResponse([
+                'user' => new UserResource($user),
+                'token' => null,
+                'needs_verification' => true,
+                'needs_onboarding' => false,
+            ], 'Akun berhasil dibuat. Cek email Anda untuk kode verifikasi.', 201);
+        }
+
+        $token = JWTAuth::fromUser($user);
 
         return $this->successResponse([
             'user' => new UserResource($user),
@@ -274,7 +285,7 @@ class AuthController extends Controller
      */
     public function refresh(): JsonResponse
     {
-        $token = JWTAuth::parseToken()->refresh();
+        $token = JWTAuth::refresh();
 
         return $this->successResponse([
             'access_token' => $token,
@@ -299,9 +310,9 @@ class AuthController extends Controller
      */
     public function logout(): JsonResponse
     {
-        $user = auth()->user();
+        $user = request()->user();
 
-        JWTAuth::parseToken()->invalidate();
+        JWTAuth::invalidate();
 
         // Log logout
         if ($user) {
@@ -420,7 +431,7 @@ class AuthController extends Controller
         DB::transaction(function () use ($verificationCode) {
 
             $verificationCode->user->forceFill([
-                'is_verified' => !config('app.feature_email_verification', false),
+                'is_verified' => true,
                 'verification_code' => null,
             ])->save();
 
@@ -524,7 +535,7 @@ class AuthController extends Controller
         ])->save();
 
         // Invalidate current token (user will need to login again)
-        JWTAuth::parseToken()->invalidate();
+        JWTAuth::invalidate();
 
         // Log successful password change
         ActivityLog::create([
@@ -574,9 +585,14 @@ class AuthController extends Controller
                 ],
             );
 
-            Mail::raw("Use this password reset token: {$token}", function ($message) use ($user) {
-                $message->to($user->email)->subject('Reset your password');
-            });
+            // The token sits in the URL fragment so it never reaches server logs.
+            $link = rtrim((string) config('app.frontend_url'), '/').'/reset-password#'.http_build_query(['email' => $email, 'token' => $token]);
+            $minutes = config('auth.passwords.users.expire', 60);
+            $this->sendMail(
+                $user,
+                'Atur ulang kata sandi Zaku',
+                "Halo {$user->full_name},\n\nBuka tautan ini untuk mengatur ulang kata sandi Zaku Anda:\n{$link}\n\nTautan berlaku {$minutes} menit. Abaikan email ini jika Anda tidak memintanya.",
+            );
 
             // Log password reset request
             ActivityLog::create([
@@ -592,7 +608,7 @@ class AuthController extends Controller
             ]);
         }
 
-        return $this->successResponse(null, 'Tautan ubah kata sandi sudah dikirim ke email Anda');
+        return $this->successResponse(null, 'Jika email terdaftar, tautan ubah kata sandi akan dikirim ke email tersebut.');
     }
 
     private function createVerificationCode(User $user): VerificationCode
@@ -610,13 +626,28 @@ class AuthController extends Controller
 
     private function sendVerificationEmail(User $user, string $code): void
     {
-        Mail::raw("Your verification code is: {$code}", function ($message) use ($user) {
-            $message->to($user->email)->subject('Verify your email address');
-        });
+        $this->sendMail(
+            $user,
+            'Kode verifikasi Zaku',
+            "Halo {$user->full_name},\n\nKode verifikasi Zaku Anda: {$code}\n\nKode berlaku 24 jam.",
+        );
+    }
+
+    /** A mail outage must not turn into a 500, nor reveal which emails are registered. */
+    private function sendMail(User $user, string $subject, string $body): void
+    {
+        try {
+            Mail::raw($body, fn ($message) => $message->to($user->email)->subject($subject));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**
-     * Create httpOnly auth cookie
+     * Create httpOnly auth cookie.
+     *
+     * SameSite=Lax is enough: zaku.* and api-zaku.* are the same site, and it
+     * stops other sites from sending authenticated requests (CSRF).
      */
     private function createAuthCookie(string $token, bool $remember = false, ?Request $request = null): \Symfony\Component\HttpFoundation\Cookie
     {
@@ -626,23 +657,21 @@ class AuthController extends Controller
         $host = $req->getHost();
         $isProductionDomain = str_ends_with($host, 'abysoft.my.id');
         $domain = $isProductionDomain ? '.abysoft.my.id' : null;
-        $sameSite = $isProductionDomain ? 'none' : 'lax';
 
-        return cookie('token', $token, $ttl, '/', $domain, $isSecure, true, false, $sameSite);
+        return cookie('token', $token, $ttl, '/', $domain, $isSecure, true, false, 'lax');
     }
 
     /**
      * Clear auth cookie
      */
-    private function clearAuthCookie(?Request $request = null): \Illuminate\Cookie\CookieJar
+    private function clearAuthCookie(?Request $request = null): \Symfony\Component\HttpFoundation\Cookie
     {
         $req = $request ?? request();
         $isSecure = $req->isSecure() || $req->header('X-Forwarded-Proto') === 'https' || app()->environment('production');
         $host = $req->getHost();
         $isProductionDomain = str_ends_with($host, 'abysoft.my.id');
         $domain = $isProductionDomain ? '.abysoft.my.id' : null;
-        $sameSite = $isProductionDomain ? 'none' : 'lax';
 
-        return cookie('token', '', -1, '/', $domain, $isSecure, true, false, $sameSite);
+        return cookie('token', '', -1, '/', $domain, $isSecure, true, false, 'lax');
     }
 }

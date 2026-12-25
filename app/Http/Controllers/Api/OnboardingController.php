@@ -7,10 +7,10 @@ use App\Http\Requests\OnboardingStep1Request;
 use App\Http\Requests\OnboardingStep2Request;
 use App\Http\Requests\OnboardingStep3Request;
 use App\Models\ActivityLog;
-use App\Models\Budget;
 use App\Models\Category;
 use App\Models\Transaction;
-use App\Models\Wallet;
+use App\Services\DashboardService;
+use App\Services\TransactionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -88,23 +88,11 @@ class OnboardingController extends Controller
 
         $user->forceFill([
             'monthly_budget' => $request->input('monthly_budget'),
-            'theme_preference' => $request->input('theme_preference', 'light'),
+            'theme_preference' => $request->input('theme_preference') === 'dark' ? 'dark' : 'light',
             'onboarding_step' => 2,
         ])->save();
 
-        // Auto-create a budget for the current month
-        $now = now();
-        Budget::firstOrCreate(
-            [
-                'user_id' => $user->id,
-                'category_id' => null,
-                'month' => $now->format('Y-m'),
-            ],
-            [
-                'amount_cents' => $request->input('monthly_budget') * 100,
-                'spent_cents' => 0,
-            ]
-        );
+        DashboardService::forgetCache($user->id);
 
         ActivityLog::create([
             'user_id' => $user->id,
@@ -133,48 +121,18 @@ class OnboardingController extends Controller
      * @group Onboarding
      * @authenticated
      */
-    public function step3(OnboardingStep3Request $request): JsonResponse
+    public function step3(OnboardingStep3Request $request, TransactionService $transactions): JsonResponse
     {
         $user = $request->user();
 
-        DB::transaction(function () use ($request, $user) {
-            // Update or create the first category
-            if ($request->filled('category_name')) {
-                Category::firstOrCreate(
-                    [
-                        'user_id' => $user->id,
-                        'name' => $request->input('category_name'),
-                    ],
-                    [
-                        'type' => $request->input('category_type', 'expense'),
-                        'icon' => $request->input('category_icon', '📄'),
-                        'color' => $request->input('category_color', '#6b7280'),
-                        'is_active' => true,
-                    ]
-                );
-            }
+        DB::transaction(function () use ($request, $user, $transactions) {
+            // Categories are shared by all users and managed by admins, so none is created here.
+            $initialBalance = (int) $request->input('initial_balance', 0);
+            if ($initialBalance > 0) {
+                $category = Category::where('name', 'PENDAPATAN LAINNYA')->first()
+                    ?? Category::firstOrCreate(['name' => 'LAINNYA'], ['icon' => '📌', 'type' => Category::TYPE_BOTH]);
 
-            // Update wallet balance if initial balance provided
-            $initialBalance = $request->input('initial_balance');
-            if ($initialBalance !== null && $initialBalance > 0) {
-                $wallet = Wallet::where('user_id', $user->id)->first();
-                if ($wallet) {
-                    $wallet->forceFill([
-                        'balance_cents' => $wallet->balance_cents + ((float) $initialBalance * 100),
-                    ])->save();
-
-                    // Record as income transaction
-                    Transaction::create([
-                        'user_id' => $user->id,
-                        'category_id' => null,
-                        'wallet_id' => $wallet->id,
-                        'type' => 'income',
-                        'amount_cents' => (float) $initialBalance * 100,
-                        'description' => 'Saldo awal',
-                        'transaction_date' => now(),
-                        'is_verified' => true,
-                    ]);
-                }
+                $transactions->create($user, $category, Transaction::TYPE_INCOME, $initialBalance, 'Saldo awal');
             }
 
             // Mark onboarding complete

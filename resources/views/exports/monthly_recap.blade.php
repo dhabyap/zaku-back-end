@@ -21,7 +21,7 @@
 </head>
 <body>
     <h1>Rekap Bulanan</h1>
-    <div class="subtitle">{{ $month_year }} — ZAKU Financial Report</div>
+    <div class="subtitle">{{ $month_year }} — Laporan Keuangan ZAKU</div>
 
     <div class="summary">
         <div class="card">
@@ -33,11 +33,11 @@
             <div class="value">Rp {{ number_format($total_expense, 0, ',', '.') }}</div>
         </div>
         <div class="card">
-            <div class="label">Net Cashflow</div>
+            <div class="label">Selisih</div>
             <div class="value">Rp {{ number_format($net_cashflow, 0, ',', '.') }}</div>
         </div>
         <div class="card">
-            <div class="label">Savings Rate</div>
+            <div class="label">Persentase Ditabung</div>
             <div class="value">{{ $savings_rate }}%</div>
         </div>
     </div>
@@ -50,7 +50,7 @@
         <tbody>
             @forelse($expense_by_category as $cat)
                 <tr class="cat-row">
-                    <td>{{ $cat['category_icon'] ?? '📌' }} {{ $cat['category_name'] }}</td>
+                    <td>{{ $cat['category_name'] }}</td>
                     <td class="right">Rp {{ number_format($cat['amount'] ?? 0, 0, ',', '.') }}</td>
                 </tr>
             @empty
@@ -69,7 +69,7 @@
                 <tr>
                     <td>{{ $t['date'] ?? '' }}</td>
                     <td>{{ $t['description'] }}</td>
-                    <td>{{ $t['category_icon'] ?? '📌' }} {{ $t['category_name'] }}</td>
+                    <td>{{ $t['category_name'] }}</td>
                     <td class="right">Rp {{ number_format($t['amount'] ?? 0, 0, ',', '.') }}</td>
                 </tr>
             @empty

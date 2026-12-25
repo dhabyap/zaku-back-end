@@ -13,7 +13,7 @@ use App\Services\DateLabelService;
 use App\Services\TransactionParserService;
 use App\Services\TransactionService;
 use App\Http\Requests\UpdateTransactionRequest;
-use Illuminate\Support\Str;
+use App\Services\KeywordMatcher;
 use App\Traits\ApiResponse;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -58,7 +58,7 @@ class TransactionController extends Controller
             'amount' => (int) $transaction->amount,
             'type' => $transaction->type,
             'category_name' => $transaction->category?->name ?? 'LAINNYA',
-            'category_icon' => $transaction->category?->icon ?? 'LAINNYA', // Changed to LAINNYA
+            'category_icon' => $transaction->category?->icon ?? '📌',
             'date_formatted' => DateLabelService::date($transaction->transaction_date),
             'source' => $transaction->source,
         ], 'Transaksi berhasil dicatat', 201);
@@ -80,11 +80,16 @@ class TransactionController extends Controller
             'amount' => (int) $transaction->amount,
             'description' => $transaction->description,
             'category' => $transaction->category?->name ?? 'LAINNYA',
+            'category_name' => $transaction->category?->name ?? 'LAINNYA',
+            'category_icon' => $transaction->category?->icon ?? '📌',
+            'transaction_date' => $transaction->transaction_date?->toISOString(),
+            'date_formatted' => DateLabelService::date($transaction->transaction_date),
+            'source' => $transaction->source ?? Transaction::SOURCE_MANUAL,
             'created_at' => $transaction->created_at?->toISOString(),
         ], 'Detail transaksi berhasil diambil');
     }
 
-    public function destroy(Request $request, int $id): JsonResponse
+    public function destroy(Request $request, int $id, TransactionService $transactions): JsonResponse
     {
         $transaction = $this->baseQuery($request)
             ->with('wallet')
@@ -94,28 +99,13 @@ class TransactionController extends Controller
             return $this->notFoundResponse('Transaksi tidak ditemukan atau sudah dihapus.');
         }
 
-        $balance = DB::transaction(function () use ($transaction) {
-            $wallet = $transaction->wallet;
-            $amount = (int) $transaction->amount;
-
-            if ($transaction->type === Transaction::TYPE_INCOME) {
-                $wallet->deductBalance($amount);
-            } else {
-                $wallet->addBalance($amount);
-            }
-
-            $transaction->delete();
-
-            return (int) $wallet->balance_cents;
-        });
+        $balance = $transactions->delete($transaction);
 
         ActivityLog::log($transaction, 'deleted', [
             'type' => $transaction->type,
             'amount' => $transaction->amount,
             'description' => $transaction->description,
         ], null, 'Transaction deleted and wallet adjusted', $request);
-
-        cache()->forget("dashboard:{$request->user()->id}:" . now()->format('Y-m'));
 
         return $this->successResponse([
             'id' => $id,
@@ -177,7 +167,7 @@ class TransactionController extends Controller
 
                 return [
                     'name' => $name,
-                    'icon' => $transactions->first()->category?->icon ?? 'LAINNYA', // Changed to LAINNYA
+                    'icon' => $transactions->first()->category?->icon ?? '📌',
                     'amount' => $amount,
                     'transaction_count' => $count,
                     'percentage' => (int) round(($amount / $totalExpense) * 100),
@@ -193,6 +183,15 @@ class TransactionController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'filter' => ['nullable', 'string', 'max:100'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date'],
+            'sort_by' => ['nullable', 'string'],
+            'sort_order' => ['nullable', 'string'],
+        ]);
+
         $filter = strtoupper((string) $request->query('filter', 'SEMUA'));
         $query = $this->baseQuery($request)
             ->with('category:id,name,icon')
@@ -239,7 +238,7 @@ class TransactionController extends Controller
 
         // Sorting
         $sortBy = $request->query('sort_by', 'transaction_date');
-        $sortOrder = strtolower($request->query('sort_order', 'desc'));
+        $sortOrder = strtolower((string) $request->query('sort_order', 'desc'));
 
         $allowedSorts = ['transaction_date', 'amount', 'description', 'type'];
         if (! in_array($sortBy, $allowedSorts)) {
@@ -249,7 +248,9 @@ class TransactionController extends Controller
             $sortOrder = 'desc';
         }
 
+        // The id tiebreaker keeps rows from repeating or vanishing between pages.
         $transactions = $query->orderBy($sortBy, $sortOrder)
+            ->orderBy('id', $sortOrder)
             ->forPage($page, $limit)
             ->get()
             ->values();
@@ -264,7 +265,7 @@ class TransactionController extends Controller
                     'amount' => (int) $transaction->amount,
                     'type' => $transaction->type,
                     'category_name' => $transaction->category?->name ?? 'LAINNYA',
-                    'category_icon' => $transaction->category?->icon ?? 'LAINNYA',
+                    'category_icon' => $transaction->category?->icon ?? '📌',
                     'transaction_date' => $transaction->transaction_date?->toISOString(), // Tambahkan ini
                     'date_formatted' => DateLabelService::date($transaction->transaction_date),
                     'source' => $transaction->source ?? Transaction::SOURCE_MANUAL,
@@ -316,7 +317,7 @@ class TransactionController extends Controller
                 'description' => $transaction->description,
                 'amount' => (int) $transaction->amount,
                 'category' => $transaction->category?->name ?? 'LAINNYA',
-                'category_icon' => $transaction->category?->icon ?? 'LAINNYA', // Changed to LAINNYA
+                'category_icon' => $transaction->category?->icon ?? '📌',
                 'type' => $transaction->type,
             ],
         ], 'Transaksi berhasil dicatat', 201);
@@ -337,6 +338,12 @@ class TransactionController extends Controller
             $category = Category::where('name', strtoupper($request->string('category')->toString()))->firstOrFail();
         }
 
+        $before = [
+            'type' => $transaction->type,
+            'amount' => $transaction->amount,
+            'description' => $transaction->description,
+        ];
+
         $updated = $transactions->update(
             $transaction,
             $category,
@@ -346,11 +353,7 @@ class TransactionController extends Controller
             $request->input('transaction_date'),
         );
 
-        ActivityLog::log($transaction, 'updated', [
-            'type' => $transaction->type,
-            'amount' => $transaction->amount,
-            'description' => $transaction->description,
-        ], [
+        ActivityLog::log($transaction, 'updated', $before, [
             'type' => $updated->type,
             'amount' => $updated->amount,
             'description' => $updated->description,
@@ -363,7 +366,8 @@ class TransactionController extends Controller
             'amount' => (int) $updated->amount,
             'type' => $updated->type,
             'category_name' => $updated->category?->name ?? 'LAINNYA',
-            'category_icon' => $updated->category?->icon ?? 'LAINNYA', // Changed to LAINNYA
+            'category_icon' => $updated->category?->icon ?? '📌',
+            'transaction_date' => $updated->transaction_date?->toISOString(),
             'date_formatted' => DateLabelService::date($updated->transaction_date),
             'source' => $updated->source,
         ], 'Transaksi berhasil diperbarui');
@@ -392,7 +396,7 @@ class TransactionController extends Controller
 
         ActivityLog::logFeature('ai_chat', [
             'provider' => $parsed['provider'] ?? 'unknown',
-            'success' => $parsed['amount'] !== null && $parsed['amount'] > 0,
+            'success' => ! empty($parsed['transactions']) || ($parsed['amount'] ?? 0) > 0,
         ], $request->user());
 
         if ($parsed['provider'] === 'local') {
@@ -407,42 +411,47 @@ class TransactionController extends Controller
             ];
         }
 
-        // Keyword override: AI sometimes misclassifies, force known keywords
-        $normalized = Str::lower($message);
-        $incomeKw = ['gaji', 'bonus', 'dibayar', 'transfer masuk', 'dapat', 'dapet', 'dpt', 'pendapatan', 'fee'];
-        $expenseKw = ['beli', 'bayar', 'belanja', 'isi', 'sewa', 'tagihan', 'potong', 'hutang', 'untuk'];
-        foreach ($incomeKw as $kw) {
-            if (str_contains($normalized, $kw)) {
+        // Keyword override: AI sometimes misclassifies, force known keywords.
+        // Only for a single transaction; one message can mix income and expense.
+        if (! isset($parsed['transactions'])) {
+            if (KeywordMatcher::containsAny($message, ['gaji', 'bonus', 'dibayar', 'transfer masuk', 'dapat', 'dapet', 'dpt', 'pendapatan', 'fee'])) {
                 $parsed['type'] = Transaction::TYPE_INCOME;
-                break;
-            }
-        }
-        if ($parsed['type'] !== Transaction::TYPE_INCOME) {
-            foreach ($expenseKw as $kw) {
-                if (str_contains($normalized, $kw)) {
-                    $parsed['type'] = Transaction::TYPE_EXPENSE;
-                    break;
-                }
+            } elseif (KeywordMatcher::containsAny($message, ['beli', 'bayar', 'belanja', 'isi', 'sewa', 'tagihan', 'potong', 'hutang', 'untuk'])) {
+                $parsed['type'] = Transaction::TYPE_EXPENSE;
             }
         }
 
         // Multi‑transaction handling
         if (isset($parsed['transactions']) && is_array($parsed['transactions'])) {
-            $created = [];
-            foreach ($parsed['transactions'] as $tx) {
-                if ($tx['amount'] === null || $tx['amount'] <= 0 || $tx['category'] === null || $tx['type'] === null) {
-                    continue;
+            // All or nothing, so a retry after an error cannot record duplicates.
+            $created = DB::transaction(function () use ($parsed, $transactions, $request, $message) {
+                $created = [];
+                foreach ($parsed['transactions'] as $tx) {
+                    if ($tx['amount'] === null || $tx['amount'] <= 0 || $tx['category'] === null || $tx['type'] === null) {
+                        continue;
+                    }
+                    $created[] = $transactions->create(
+                        $request->user(),
+                        $tx['category'],
+                        $tx['type'],
+                        $tx['amount'],
+                        $tx['description'] ?? $message,
+                        Transaction::SOURCE_CHAT,
+                        $message,
+                    );
                 }
-                $created[] = $transactions->create(
-                    $request->user(),
-                    $tx['category'],
-                    $tx['type'],
-                    $tx['amount'],
-                    $tx['description'] ?? $message,
-                    Transaction::SOURCE_CHAT,
-                    $message,
-                );
+
+                return $created;
+            });
+
+            if ($created === []) {
+                return $this->successResponse([
+                    'response' => 'Aku belum menemukan nominal transaksi. Coba tulis nominalnya, contoh: Beli kopi 65 ribu.',
+                    'transactions' => [],
+                    'count' => 0,
+                ], 'Pesan berhasil diproses');
             }
+
             $responseMsg = $parsed['response'] ?? 'Oke, '.count($created).' transaksi dicatat!';
             return $this->successResponse([
                 'response' => $responseMsg,
@@ -478,8 +487,9 @@ class TransactionController extends Controller
                 $message,
             );
         } catch (\Throwable $e) {
-            \Illuminate\Support\Facades\Log::error('AI chat transaction creation error: '.$e->getMessage());
-            return $this->errorResponse('Gagal menyimpan transaksi ke dompet: '.$e->getMessage(), 500);
+            report($e);
+
+            return $this->errorResponse('Gagal menyimpan transaksi. Coba lagi sebentar lagi.', 500);
         }
 
         return $this->successResponse([
@@ -487,7 +497,7 @@ class TransactionController extends Controller
             'description' => $transaction->description,
             'amount' => (int) $transaction->amount,
             'amount_formatted' => $this->formatAmount((int) $transaction->amount, $transaction->type),
-            'category' => trim(($transaction->category?->icon ?? 'LAINNYA').' '.($transaction->category?->name ?? 'LAINNYA')),
+            'category' => trim(($transaction->category?->icon ?? '📌').' '.($transaction->category?->name ?? 'LAINNYA')),
             'type' => $transaction->type,
         ], 'Transaksi berhasil dicatat');
     }

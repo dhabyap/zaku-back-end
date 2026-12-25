@@ -13,7 +13,8 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule): void
     {
         $schedule->command('zaku:process-recurring')->dailyAt('06:00');
-        $schedule->command('app:check-budget-notifications')->everyMinute()->withoutOverlapping();
+        // New expenses are checked immediately; this only catches the rest.
+        $schedule->command('app:check-budget-notifications')->hourly()->withoutOverlapping();
     }
 
     /**

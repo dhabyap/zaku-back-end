@@ -23,7 +23,7 @@ class UpdateRecurringTransactionRequest extends FormRequest
             'frequency' => [Rule::in(RecurringTransaction::FREQUENCIES)],
             'interval_value' => ['integer', 'min:1', 'max:365'],
             'start_date' => ['date'],
-            'end_date' => ['nullable', 'date', 'after:start_date'],
+            'end_date' => array_merge(['nullable', 'date'], $this->filled('start_date') ? ['after:start_date'] : []),
             'status' => [Rule::in([RecurringTransaction::STATUS_ACTIVE, RecurringTransaction::STATUS_PAUSED, RecurringTransaction::STATUS_CANCELLED])],
         ];
     }

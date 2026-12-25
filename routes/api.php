@@ -10,6 +10,9 @@ use App\Http\Controllers\Api\RecurringTransactionController;
 use App\Http\Controllers\Api\StatsController;
 use App\Http\Controllers\Api\TransactionController;
 use App\Http\Controllers\Api\UserController;
+// Referenced by class on purpose: tymon/jwt-auth registers its own `jwt.auth`
+// alias at boot, which silently replaces the one in Http\Kernel.
+use App\Http\Middleware\JwtAuthenticate;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -37,18 +40,18 @@ Route::prefix('v1')->group(function () {
 
     Route::prefix('auth')->group(function () {
         Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:registration');
-        Route::post('/login', [AuthController::class, 'login']);
-        Route::post('/verify-email', [AuthController::class, 'verifyEmail']);
+        Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
+        Route::post('/verify-email', [AuthController::class, 'verifyEmail'])->middleware('throttle:verify-code');
         Route::post('/resend-verification', [AuthController::class, 'resendVerification'])->middleware('throttle:verification');
         Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:password-reset');
         Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:password-reset');
-        Route::post('/change-password', [AuthController::class, 'changePassword'])->middleware('jwt.auth');
-        Route::get('/me', [AuthController::class, 'me'])->middleware('jwt.auth');
-        Route::post('/refresh', [AuthController::class, 'refresh'])->middleware('jwt.auth');
-        Route::post('/logout', [AuthController::class, 'logout'])->middleware('jwt.auth');
+        Route::post('/change-password', [AuthController::class, 'changePassword'])->middleware(JwtAuthenticate::class);
+        Route::get('/me', [AuthController::class, 'me'])->middleware(JwtAuthenticate::class);
+        Route::post('/refresh', [AuthController::class, 'refresh'])->middleware(JwtAuthenticate::class);
+        Route::post('/logout', [AuthController::class, 'logout'])->middleware(JwtAuthenticate::class);
     });
 
-    Route::middleware('jwt.auth')->group(function () {
+    Route::middleware(JwtAuthenticate::class)->group(function () {
         Route::get('/user/profile', [UserController::class, 'profile']);
         Route::put('/user/profile', [UserController::class, 'updateProfile']);
         Route::put('/user/budget', [UserController::class, 'updateBudget']);
@@ -100,7 +103,7 @@ Route::prefix('v1')->group(function () {
         });
 
         Route::get('/changelogs', [\App\Http\Controllers\Api\ChangelogController::class, 'index']);
-        Route::post('/changelogs', [\App\Http\Controllers\Api\ChangelogController::class, 'store']);
+        Route::post('/changelogs', [\App\Http\Controllers\Api\ChangelogController::class, 'store'])->middleware('admin');
 
         // Analytics
         Route::get('/analytics/activity', [\App\Http\Controllers\Api\AnalyticsController::class, 'activity']);
@@ -114,7 +117,7 @@ Route::prefix('v1')->group(function () {
 // --- Legacy /api/* → /api/v1/* redirect (only for non-v1 paths) ---
 Route::any('/{path}', function (string $path) {
     if (str_starts_with($path, 'v1/')) {
-        return response()->json(['message' => 'Not Found.'], 404);
+        abort(404);
     }
     return redirect()->to('/api/v1/'.$path);
 })->where('path', '.*');
