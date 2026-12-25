@@ -92,6 +92,7 @@ class BudgetService
             'remaining' => max(0, $budget->amount - (int) $spent),
             'percentage' => $budget->amount > 0 ? (int) round(($spent / $budget->amount) * 100) : 0,
             'status' => $budget->getStatus($spent),
+            'period_end' => $this->currentWindow($budget)[1]->toDateString(),
         ];
     }
 
@@ -102,21 +103,7 @@ class BudgetService
             return 0;
         }
 
-        $now = Carbon::now();
-
-        // Derive window from budget's own dates
-        $start = $budget->start_date ? $budget->start_date->copy()->startOfDay() : $now->copy()->startOfMonth();
-        $end = $budget->end_date ? $budget->end_date->copy()->endOfDay() : $this->deriveEndFromStart($start, $budget->period);
-
-        // Clamp: don't count future expenses
-        if ($end->isAfter($now)) {
-            $end = $now->copy()->endOfDay();
-        }
-
-        // If start is in the future, nothing spent yet
-        if ($start->isAfter($now)) {
-            return 0;
-        }
+        [$start, $end] = $this->currentWindow($budget);
 
         return (float) Transaction::where('wallet_id', $wallet->id)
             ->where('category_id', $budget->category_id)
@@ -126,13 +113,30 @@ class BudgetService
             ->sum('amount');
     }
 
-    private function deriveEndFromStart(Carbon $start, string $period): Carbon
+    /**
+     * The period the budget is in now. Budgets repeat: a monthly budget starts
+     * again on the 1st and counts the whole month, whatever day it was created.
+     * Only a budget with an end date is limited to its own dates.
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public function currentWindow(Budget $budget): array
     {
-        return match ($period) {
-            Budget::PERIOD_DAILY => $start->copy()->endOfDay(),
-            Budget::PERIOD_WEEKLY => $start->copy()->endOfWeek(),
-            Budget::PERIOD_MONTHLY => $start->copy()->endOfMonth(),
-            default => $start->copy()->endOfMonth(),
+        $limit = $budget->end_date ? Carbon::parse($budget->end_date)->endOfDay() : null;
+        $anchor = $limit && $limit->isPast() ? $limit->copy() : Carbon::now();
+
+        [$start, $end] = match ($budget->period) {
+            Budget::PERIOD_DAILY => [$anchor->copy()->startOfDay(), $anchor->copy()->endOfDay()],
+            Budget::PERIOD_WEEKLY => [$anchor->copy()->startOfWeek(), $anchor->copy()->endOfWeek()],
+            default => [$anchor->copy()->startOfMonth(), $anchor->copy()->endOfMonth()],
         };
+
+        if ($limit) {
+            $first = $budget->start_date ? Carbon::parse($budget->start_date)->startOfDay() : $start;
+            $start = $start->max($first);
+            $end = $end->min($limit);
+        }
+
+        return [$start, $end];
     }
 }

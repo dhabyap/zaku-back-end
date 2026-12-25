@@ -15,14 +15,10 @@ class BudgetNotificationService
         $created = 0;
 
         Budget::where('user_id', $user->id)->with('category')->each(function (Budget $budget) use ($user, &$created) {
-            $start = $budget->start_date
-                ? Carbon::parse($budget->start_date)->startOfDay()
-                : now()->startOfMonth();
-            $end = $budget->end_date
-                ? Carbon::parse($budget->end_date)->endOfDay()
-                : now()->endOfMonth();
+            [$start, $end] = app(BudgetService::class)->currentWindow($budget);
+            $notStarted = $budget->start_date && Carbon::parse($budget->start_date)->startOfDay()->isFuture();
 
-            if (now()->lt($start) || now()->gt($end) || $budget->amount <= 0) {
+            if ($notStarted || now()->gt($end) || $budget->amount <= 0) {
                 return;
             }
 

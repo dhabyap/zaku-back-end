@@ -123,6 +123,26 @@ class ProductionRegressionTest extends TestCase
         $this->getJson('/api/v1/categories', $other)->assertOk();
     }
 
+    public function test_monthly_budget_repeats_and_counts_the_whole_month(): void
+    {
+        $user = $this->makeUser(0);
+        $this->travelTo('2026-11-20 10:00:00');
+        $this->headers = $this->auth($user);
+        $this->addTransaction('expense', 30000, ['transaction_date' => '2026-11-05 10:00:00']);
+        $this->postJson('/api/v1/budgets', ['category' => 'MAKANAN', 'amount' => 50000, 'period' => 'monthly'], $this->headers)->assertCreated();
+        $this->getJson('/api/v1/budgets/progress', $this->headers)->assertJsonPath('data.0.spent', 30000);
+
+        $this->travelTo('2026-12-10 10:00:00');
+        $this->headers = $this->auth($user);
+        $this->getJson('/api/v1/budgets/progress', $this->headers)->assertJsonPath('data.0.spent', 0);
+        $this->addTransaction('expense', 25000, ['transaction_date' => '2026-12-10 09:00:00']);
+        $this->getJson('/api/v1/budgets/progress', $this->headers)
+            ->assertJsonPath('data.0.spent', 25000)
+            ->assertJsonPath('data.0.period_end', '2026-12-31');
+        // 55.000 over two months must not raise a 100% alert on a 50.000 monthly budget.
+        $this->assertDatabaseMissing('notifications', ['type' => 'budget_risk']);
+    }
+
     public function test_long_user_agent_is_truncated(): void
     {
         $this->withHeaders(['User-Agent' => str_repeat('a', 600)]);

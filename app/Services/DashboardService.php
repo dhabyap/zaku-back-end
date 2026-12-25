@@ -199,7 +199,7 @@ class DashboardService
             $insights[] = [
                 'icon' => '🎉',
                 'title' => "Saving rate {$savingsRate}% — excellent!",
-                'description' => "Kamu simpan Rp " . number_format($netCashflow, 0, ',', '.') . " bulan ini. Rata-rata nasional cuma 18–22%.",
+                'description' => "Kamu simpan Rp " . number_format($netCashflow, 0, ',', '.') . " bulan ini.",
                 'type' => 'good',
             ];
         } elseif ($savingsRate >= 10) {
