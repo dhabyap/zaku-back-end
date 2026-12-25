@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Transaction;
 use App\Services\DashboardService;
 use App\Traits\ApiResponse;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -20,12 +21,17 @@ class ExportController extends Controller
      */
     public function monthlyPdf(Request $request, DashboardService $dashboardService): Response
     {
+        $request->validate([
+            'month' => ['nullable', 'integer', 'between:1,12'],
+            'year' => ['nullable', 'integer', 'between:2000,2100'],
+        ]);
+
         $month = $request->query('month', null);
         $year = $request->query('year', null);
 
         // Default to previous month if no month/year is provided
         if (empty($month) || empty($year)) {
-            $prevMonth = now()->subMonth();
+            $prevMonth = now()->subMonthNoOverflow();
             $month = $prevMonth->month;
             $year = $prevMonth->year;
         }
@@ -48,23 +54,27 @@ class ExportController extends Controller
      */
     public function transactionsCsv(Request $request): StreamedResponse
     {
-        $user = $request->user();
-        $startDate = $request->query('start_date');
-        $endDate = $request->query('end_date');
-        $type = $request->query('type'); // income, expense, or all
+        $filters = $request->validate([
+            'start_date' => ['nullable', 'date'],
+            'end_date' => ['nullable', 'date'],
+            'type' => ['nullable', 'string'],
+        ]);
+        $type = $filters['type'] ?? null; // income, expense, or all
+        $userId = $request->user()->id;
 
-        $query = $user->transactions()
+        $query = Transaction::query()
+            ->whereHas('wallet', fn ($q) => $q->where('user_id', $userId))
             ->with('category')
-            ->orderBy('date', 'desc')
-            ->orderBy('id', 'desc');
+            ->orderByDesc('transaction_date')
+            ->orderByDesc('id');
 
-        if (!empty($startDate)) {
-            $query->whereDate('date', '>=', $startDate);
+        if (! empty($filters['start_date'])) {
+            $query->whereDate('transaction_date', '>=', $filters['start_date']);
         }
-        if (!empty($endDate)) {
-            $query->whereDate('date', '<=', $endDate);
+        if (! empty($filters['end_date'])) {
+            $query->whereDate('transaction_date', '<=', $filters['end_date']);
         }
-        if (!empty($type) && in_array($type, ['income', 'expense'])) {
+        if (in_array($type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)) {
             $query->where('type', $type);
         }
 
@@ -84,19 +94,19 @@ class ExportController extends Controller
             fprintf($handle, chr(0xEF) . chr(0xBB) . chr(0xBF));
 
             // CSV Header
-            fputcsv($handle, ['ID', 'Tanggal', 'Tipe', 'Kategori', 'Jumlah (IDR)', 'Deskripsi', 'Sumber']);
+            fputcsv($handle, ['ID', 'Tanggal', 'Tipe', 'Kategori', 'Jumlah (IDR)', 'Deskripsi', 'Sumber'], ',', '"', '');
 
             $query->chunk(500, function ($transactions) use ($handle) {
                 foreach ($transactions as $tx) {
                     fputcsv($handle, [
                         $tx->id,
-                        $tx->date ? $tx->date->format('Y-m-d') : '',
+                        $tx->transaction_date?->format('Y-m-d') ?? '',
                         $tx->type === 'income' ? 'Pemasukan' : 'Pengeluaran',
                         $tx->category ? $tx->category->name : 'Tanpa Kategori',
-                        $tx->amount,
-                        $tx->description,
+                        (int) $tx->amount,
+                        $this->csvText($tx->description),
                         $tx->source ?? 'manual',
-                    ]);
+                    ], ',', '"', '');
                 }
             });
 
@@ -104,5 +114,13 @@ class ExportController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    /** Stop spreadsheet apps from running a description as a formula. */
+    private function csvText(?string $text): string
+    {
+        $text = (string) $text;
+
+        return preg_match('/^[=+\-@\t\r]/', $text) ? "'".$text : $text;
     }
 }

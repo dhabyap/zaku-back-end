@@ -83,7 +83,8 @@ class BudgetService
         return [
             'budget' => [
                 'id' => $budget->id,
-                'category' => $budget->category->name,
+                'category' => $budget->category?->name ?? 'LAINNYA',
+                'category_icon' => $budget->category?->icon ?? '📌',
                 'amount' => $budget->amount,
                 'period' => $budget->period,
             ],

@@ -15,7 +15,7 @@ class ChangelogController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $perPage = min((int) $request->query('per_page', 10), 50);
+        $perPage = max(1, min((int) $request->query('per_page', 10), 50));
 
         $changelogs = Changelog::query()
             ->orderBy('created_at', 'desc')
@@ -44,7 +44,7 @@ class ChangelogController extends Controller
     public function store(StoreChangelogRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $data['author'] = $data['author'] ?? $request->user()?->name ?? 'Zaku Team';
+        $data['author'] = $data['author'] ?? $request->user()?->full_name ?? 'Zaku Team';
 
         $changelog = Changelog::create($data);
 

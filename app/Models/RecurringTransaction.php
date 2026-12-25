@@ -76,9 +76,16 @@ class RecurringTransaction extends Model
         return match ($this->frequency) {
             'daily' => $this->next_execution_date->addDays($this->interval_value),
             'weekly' => $this->next_execution_date->addWeeks($this->interval_value),
-            'monthly' => $this->next_execution_date->addMonths($this->interval_value),
-            'yearly' => $this->next_execution_date->addYears($this->interval_value),
+            'monthly' => $this->next_execution_date->addMonthsNoOverflow($this->interval_value),
+            'yearly' => $this->next_execution_date->addYearsNoOverflow($this->interval_value),
         };
+    }
+
+    public function skipMissedDates(): void
+    {
+        while ($this->next_execution_date->lt(today())) {
+            $this->next_execution_date = $this->calculateNextDate();
+        }
     }
 
     public function scopeActive(Builder $query): void

@@ -32,8 +32,10 @@ class TransactionParserService
     {
         // Handle formats like "13.000", "13,000", "13k", "13 rb", etc.
         if (preg_match('/(\d[\d.,]*)\s*(juta|jt|miliar|milyar|ribu|rb|k)\b/iu', $message, $matches)) {
-            $numberStr = str_replace(['.', ','], ['', '.'], $matches[1]);
-            $number = (float) $numberStr;
+            // "1.5jt" is a decimal, "1.500 ribu" uses the dot as thousands separator.
+            $number = preg_match('/^\d+[.,]\d{1,2}$/', $matches[1])
+                ? (float) str_replace(',', '.', $matches[1])
+                : (float) str_replace(['.', ','], ['', '.'], $matches[1]);
             $multiplier = match (strtolower($matches[2])) {
                 'juta', 'jt' => 1000000,
                 'miliar', 'milyar' => 1000000000,
@@ -41,9 +43,11 @@ class TransactionParserService
             };
             return (int) round($number * $multiplier);
         }
-        if (preg_match('/(?:rp\s*)?(\d[\d.,]*)/iu', $message, $matches)) {
-            return (int) preg_replace('/[^\d]/', '', $matches[1]);
+        // Take the largest number, so "beli 2 kopi 25000" is 25000 and not 2.
+        if (preg_match_all('/\d[\d.,]*/u', $message, $matches)) {
+            return max(array_map(fn (string $n) => (int) preg_replace('/[^\d]/', '', $n), $matches[0]));
         }
+
         return 0;
     }
 
@@ -51,13 +55,9 @@ class TransactionParserService
     {
         $incomeKeywords = ['gaji', 'bonus', 'dibayar', 'transfer masuk', 'dapat', 'dapet', 'dpt', 'pendapatan', 'fee'];
 
-        foreach ($incomeKeywords as $keyword) {
-            if (str_contains($message, $keyword)) {
-                return Transaction::TYPE_INCOME;
-            }
-        }
-
-        return Transaction::TYPE_EXPENSE;
+        return KeywordMatcher::containsAny($message, $incomeKeywords)
+            ? Transaction::TYPE_INCOME
+            : Transaction::TYPE_EXPENSE;
     }
 
     private function parseCategory(string $message, string $type): Category
@@ -69,7 +69,7 @@ class TransactionParserService
 
         foreach ($categories as $category) {
             foreach ($category->keywords ?? [] as $keyword) {
-                if (str_contains($message, Str::lower($keyword))) {
+                if (KeywordMatcher::contains($message, $keyword)) {
                     return $category;
                 }
             }

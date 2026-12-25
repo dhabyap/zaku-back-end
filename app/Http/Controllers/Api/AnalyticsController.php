@@ -25,7 +25,7 @@ class AnalyticsController extends Controller
             return $this->forbiddenResponse('Akses ditolak.');
         }
 
-        $days = (int) $request->query('days', 30);
+        $days = max(1, min((int) $request->query('days', 30), 365));
 
         return $this->successResponse([
             'users' => [
@@ -51,7 +51,7 @@ class AnalyticsController extends Controller
     {
         $logs = ActivityLog::where('user_id', $request->user()->id)
             ->orderByDesc('created_at')
-            ->paginate($request->query('per_page', 20));
+            ->paginate(max(1, min((int) $request->query('per_page', 20), 100)));
 
         return $this->successResponse([
             'items' => $logs->items(),

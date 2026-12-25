@@ -5,7 +5,7 @@ namespace App\Console\Commands;
 use App\Models\RecurringTransaction;
 use App\Models\Transaction;
 use App\Models\Wallet;
-use Carbon\Carbon;
+use App\Services\DashboardService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -20,7 +20,8 @@ class ProcessRecurringTransactions extends Command
         $processed = 0;
         $errors = 0;
 
-        RecurringTransaction::due()->chunk(100, function ($recurrings) use (&$processed, &$errors) {
+        // chunkById: processed rows leave the result set, so chunk() would skip some.
+        RecurringTransaction::due()->with('wallet')->chunkById(100, function ($recurrings) use (&$processed, &$errors) {
             foreach ($recurrings as $recurring) {
                 DB::beginTransaction();
                 try {
@@ -39,11 +40,9 @@ class ProcessRecurringTransactions extends Command
                     ]);
 
                     // Update wallet balance
-                    if ($recurring->type === Transaction::TYPE_INCOME) {
-                        $wallet->addBalance($recurring->amount_cents);
-                    } else {
-                        $wallet->deductBalance($recurring->amount_cents);
-                    }
+                    $wallet->applyDelta($recurring->type === Transaction::TYPE_INCOME
+                        ? $recurring->amount_cents
+                        : -$recurring->amount_cents);
 
                     // Calculate next date
                     $nextDate = $recurring->calculateNextDate();
@@ -63,6 +62,7 @@ class ProcessRecurringTransactions extends Command
                     }
 
                     DB::commit();
+                    DashboardService::forgetCache($recurring->user_id);
                     $processed++;
                 } catch (\Throwable $e) {
                     DB::rollBack();

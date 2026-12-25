@@ -520,7 +520,7 @@ class ZakuApiTest extends TestCase
             'password_confirmation' => 'new-password',
         ])->assertOk()
             ->assertJsonPath('status', 'success')
-            ->assertJsonPath('message', 'Password has been reset successfully');
+            ->assertJsonPath('message', 'Kata sandi berhasil diubah');
 
         $this->assertDatabaseMissing('password_reset_tokens', [
             'email' => $user->email,
@@ -614,7 +614,7 @@ class ZakuApiTest extends TestCase
             'password_confirmation' => 'new-password',
         ])->assertStatus(422)
             ->assertJsonPath('status', 'error')
-            ->assertJsonPath('message', 'Invalid password reset token.');
+            ->assertJsonPath('message', 'Tautan ubah kata sandi tidak valid. Coba minta tautan baru.');
 
         DB::table('password_reset_tokens')->insert([
             'email' => $user->email,
@@ -629,7 +629,7 @@ class ZakuApiTest extends TestCase
             'password_confirmation' => 'new-password',
         ])->assertStatus(422)
             ->assertJsonPath('status', 'error')
-            ->assertJsonPath('message', 'Password reset token has expired.');
+            ->assertJsonPath('message', 'Tautan ubah kata sandi sudah kedaluwarsa. Coba minta tautan baru.');
 
         $this->postJson('/api/v1/auth/reset-password', [
             'email' => $user->email,
@@ -638,7 +638,7 @@ class ZakuApiTest extends TestCase
             'password_confirmation' => 'different',
         ])->assertStatus(422)
             ->assertJsonPath('status', 'error')
-            ->assertJsonPath('message', 'Validation failed');
+            ->assertJsonPath('message', 'Ada data yang belum sesuai. Periksa bagian yang ditandai, lalu coba lagi.');
     }
 
     public function test_dashboard_does_not_fail_when_categories_table_is_missing(): void

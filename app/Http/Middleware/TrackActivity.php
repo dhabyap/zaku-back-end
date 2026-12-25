@@ -20,7 +20,15 @@ class TrackActivity
         // Track page view untuk API GET requests
         if ($request->is('api/v1/*') && $request->isMethod('GET')) {
             $page = $this->extractPage($request);
-            ActivityLog::logPageView($page, $request->user());
+            if ($page === 'health') {
+                return $response;
+            }
+
+            try {
+                ActivityLog::logPageView($page, $request->user());
+            } catch (\Throwable $e) {
+                report($e);
+            }
         }
 
         return $response;

@@ -13,7 +13,8 @@ class UserResource extends JsonResource
             'id' => $this->id,
             'name' => $this->full_name,
             'email' => $this->email,
-            'avatar_initial' => strtoupper(substr((string) $this->full_name, 0, 1)),
+            'role' => $this->role ?? 'user',
+            'avatar_initial' => mb_strtoupper(mb_substr((string) $this->full_name, 0, 1)),
             'onboarding_completed' => $this->onboarding_completed,
             'onboarding_step' => $this->onboarding_step,
         ];

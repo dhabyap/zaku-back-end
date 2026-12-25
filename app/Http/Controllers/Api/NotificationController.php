@@ -27,7 +27,7 @@ class NotificationController extends Controller
             $query->where('is_read', false);
         }
 
-        $perPage = min((int) $request->query('per_page', 20), 50);
+        $perPage = max(1, min((int) $request->query('per_page', 20), 50));
         $items = $query->paginate($perPage);
 
         $unreadCount = Notification::where('user_id', $request->user()->id)

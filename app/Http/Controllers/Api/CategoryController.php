@@ -84,7 +84,7 @@ class CategoryController extends Controller
         ], 'Kategori berhasil diperbarui');
     }
 
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $request, int $id): JsonResponse
     {
         $category = Category::find($id);
         if (!$category) {

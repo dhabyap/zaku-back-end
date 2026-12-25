@@ -17,12 +17,6 @@ Route::get('/', function () {
     return view('welcome');
 });
 
-Route::get('/test', function () {
-    return response()->json([
-        'status' => true
-    ]);
-});
-
 Route::get('/logout', function () {
     auth()->guard('web')->logout();
     request()->session()->invalidate();

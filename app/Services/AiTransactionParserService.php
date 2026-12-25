@@ -7,6 +7,7 @@ use App\Models\Transaction;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -47,11 +48,15 @@ class AiTransactionParserService
             $response = $provider === 'groq'
                 ? $this->requestGroq($key, $message)
                 : $this->requestGemini($key, $message);
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            Log::warning("AI provider {$provider} unreachable", ['error' => $e::class]);
+
             return null;
         }
 
         if (! $response->successful() || $this->isLimited($response)) {
+            Log::warning("AI provider {$provider} failed", ['status' => $response->status()]);
+
             return null;
         }
 
@@ -68,7 +73,7 @@ class AiTransactionParserService
 
     private function requestGroq(string $key, string $message): Response
     {
-        return Http::timeout(10)
+        return Http::timeout(8)
             ->acceptJson()
             ->withToken($key)
             ->post('https://api.groq.com/openai/v1/chat/completions', [
@@ -84,10 +89,11 @@ class AiTransactionParserService
 
     private function requestGemini(string $key, string $message): Response
     {
-        return Http::timeout(10)
+        return Http::timeout(8)
             ->acceptJson()
+            ->withHeaders(['x-goog-api-key' => $key]) // not in the URL, where it ends up in logs
             ->post(
-                'https://generativelanguage.googleapis.com/v1beta/models/'.config('services.gemini.model').':generateContent?key='.urlencode($key),
+                'https://generativelanguage.googleapis.com/v1beta/models/'.config('services.gemini.model').':generateContent',
                 [
                     'systemInstruction' => [
                         'parts' => [
@@ -191,7 +197,7 @@ class AiTransactionParserService
 
         return Category::firstOrCreate(
             ['name' => 'LAINNYA'],
-            ['icon' => 'ðŸ“Œ', 'type' => Category::TYPE_BOTH, 'keywords' => []],
+            ['icon' => '📌', 'type' => Category::TYPE_BOTH, 'keywords' => []],
         );
     }
 

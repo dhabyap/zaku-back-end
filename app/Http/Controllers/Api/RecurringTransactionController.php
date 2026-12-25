@@ -22,7 +22,7 @@ class RecurringTransactionController extends Controller
             ->with('category')
             ->when($request->status, fn ($q, $v) => $q->where('status', $v))
             ->orderBy('next_execution_date')
-            ->paginate($request->per_page ?? 20);
+            ->paginate(max(1, min((int) $request->query('per_page', 100), 100)));
 
         return $this->successResponse(
             RecurringTransactionResource::collection($recurrings),
@@ -76,17 +76,22 @@ class RecurringTransactionController extends Controller
         $recurring = RecurringTransaction::where('user_id', $request->user()->id)
             ->findOrFail($id);
 
-        $data = array_filter($request->only([
-            'type', 'amount_cents', 'description', 'category_id',
-            'frequency', 'interval_value', 'start_date', 'end_date', 'status',
-        ]), fn ($v) => $v !== null);
+        $data = $request->validated();
+        // These columns are required; only category and end date may be cleared.
+        $data = array_filter($data, fn ($v, $k) => $v !== null || in_array($k, ['category_id', 'end_date'], true), ARRAY_FILTER_USE_BOTH);
 
-        if (isset($data['status']) && $data['status'] === RecurringTransaction::STATUS_ACTIVE
-            && $recurring->status !== RecurringTransaction::STATUS_ACTIVE) {
-            $data['next_execution_date'] = $data['start_date'] ?? $recurring->start_date;
+        if (isset($data['start_date']) && ! $recurring->start_date->isSameDay($data['start_date'])) {
+            $data['next_execution_date'] = $data['start_date'];
         }
 
-        $recurring->update($data);
+        $recurring->fill($data);
+
+        // Do not backfill the time spent paused: continue from the next date on the schedule.
+        if ($recurring->isDirty('status') && $recurring->status === RecurringTransaction::STATUS_ACTIVE) {
+            $recurring->skipMissedDates();
+        }
+
+        $recurring->save();
 
         return $this->successResponse(
             new RecurringTransactionResource($recurring->fresh()->load('category')),
